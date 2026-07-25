@@ -1,0 +1,44 @@
+{
+  "summary": "Post LLM-key top-up re-verification. Backend: new pytest suite /app/backend/tests/backend_test.py (16 tests) runs 100% green against the preview URL — expand, hot (12 cards), hot/stream SSE (>=8 card events), directions, generate (12 insights), generate/stream, chat SSE, TTS (audio/mpeg), save/saved/delete, more, interests/me roundtrip, and negative cases (vague topic 422, empty TTS 400). Frontend: all four entry flows verified end-to-end via Playwright — Hot Now (12 cards, vertical swipe, double-tap -> /directions), interest chip 'spark' flow, type-a-topic flow, Directions -> Feed (real 12-card feed), Save -> Saved page persistence, Ask sheet chat streaming, Listen/TTS, Hot header pill navigation (/?hot=1), MyInterests add + persistence. No console errors, no 4xx/5xx observed during UI runs. All previously blocked LLM endpoints are now working.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/insights/saved", "issue": "No device/user scoping — endpoint ignores the device_id query param and returns ALL saved insights globally (db.saved_insights.find({})). Same for POST /api/insights/save (SaveInsightRequest has no device_id). Every device sees every other device's saves."},
+      {"endpoint": "POST /api/insights/directions", "issue": "Returns 4 direction options; review spec expected 6-8. Prompt explicitly says 'produce 4 directions' for the interests path — confirm intended count."},
+      {"endpoint": "POST /api/insights/generate/stream", "issue": "Not progressive per card: emits phase events (searching/reading/synthesizing) and then one terminal 'done' event carrying all 12 insights. Spec said 'emits cards progressively'. UX is still fine (Loading page shows phases) but it is a contract mismatch."},
+      {"endpoint": "POST /api/insights/generate", "issue": "GenerateRequest only accepts {topic}; interests/device_id sent by the review spec are silently ignored (extra fields dropped). Only /insights/generate/stream honors interests."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "HotFeed / HotCard", "issue": "The floating 'SWIPE · DOUBLE-TAP DEEPER' hint pill overlaps the rail label chip ('FOREIGN-POLICY DESK') at the top of the first hot card, making both unreadable while the hint is visible.", "selector": "[data-testid=\"hot-rail-0\"]", "priority": "LOW"},
+      {"component": "Feed prev/next arrows", "issue": "prev-insight / next-insight arrows unmount permanently after the first swipe (hasSwiped), so keyboard/mouse users on desktop lose the only click-based navigation. Behaviour looks intentional but hurts desktop usability.", "selector": "[data-testid=\"prev-insight\"]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Hot Now card (desktop 1920x1080)", "issues": ["Card body is a fixed tall container; short insights leave ~50% vertical dead space between text and the source footer"]},
+      {"screen": "Feed / Saved (desktop)", "issues": ["Mobile-first layout centered in a narrow column leaves very large empty gutters on desktop widths; acceptable for a PWA but worth a max-width/centered-card treatment"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/backend_test.py", "/app/test_reports/pytest/iteration7.xml"],
+  "action_items": [
+    "Scope saved insights by device_id: add device_id to SaveInsightRequest/SavedInsight, filter GET /api/insights/saved by it, and pass it from frontend lib/api.js. Currently all devices share one saved list.",
+    "Confirm expected direction count (4 vs 6-8) in POST /api/insights/directions.",
+    "Decide whether /insights/generate/stream should emit per-card events; today it only emits phase + one done payload.",
+    "Fix hot card hint-pill overlap with the rail label chip.",
+    "Optional: accept interests/device_id on POST /api/insights/generate (non-stream) instead of silently ignoring them."
+  ],
+  "critical_code_review_comments": [
+    "/app/backend/server.py is 2749 lines — split into routers (insights, interests, hot, streaming) for maintainability.",
+    "db.saved_insights queries correctly exclude _id, but the collection has no per-device index/filter — add {device_id: 1, saved_at: -1}.",
+    "Hot feed cache TTL is 20 min and generation is best-effort per blueprint; if a subset of blueprints fails the cache still stores the short list (this caused the 3-card regression in iteration 6). Consider only caching when count >= threshold."
+  ],
+  "updated_files": ["/app/backend/tests/backend_test.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Transient only: interests for device qa-user-1 (AI, Space), one TEST_-prefixed saved insight (deleted by the suite), one insight saved via UI on the Saved page, and 'Quantum Computing' added on MyInterests.",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": true,
+  "test_credentials": "No auth in this app; /app/memory/test_credentials.md not required. device_id used: qa-user-1.",
+  "context_for_next_testing_agent": "Use /app/backend/tests/backend_test.py as the regression suite (16 tests, ~70s, runs against preview URL). Key contracts: /api/interests/me takes device_id (not user_id); /insights/generate/stream emits {phase: searching|reading|synthesizing|done|error} with the full payload in done; hot feed exposes counts via [data-testid=hot-progress] (e.g. '01/12'); Feed prev/next arrows disappear after the first swipe — use SwipeStack drag instead; save button testid is save-btn-{idx} and only the active card is inside the viewport.",
+  "rca_of_the_issue": "Iteration 6 failures were entirely due to the Emergent LLM key budget cap (0.001). After the top-up, every previously failing endpoint (interests/expand, insights/directions, insights/generate, hot feed 12 cards, chat, tts) returns 200 with real Tavily-sourced content. No code change was needed."
+}
