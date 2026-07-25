@@ -1,0 +1,33 @@
+{
+  "summary": "Frontend-only verification of the new MagicDiaryCard (Tom-Riddle-diary streaming) voice flow. Mic was exercised through the REAL code path (VoiceRecorder -> transcribeAudio -> runCommand) by stubbing navigator.mediaDevices.getUserMedia with an AudioContext MediaStreamDestination and mocking POST /api/insights/stt in-browser to return a fixed transcript. Ran the full entry flow Landing -> topic -> Directions -> Feed (12 real insights) three times. RESULT: voice+chat correctly opens [data-testid=magic-diary], types the prompt, and streams the LLM reply letter-by-letter into magic-diary-body (59 distinct growth steps, 0 -> 2079 chars over ~24s) with ZERO sonner toasts during the whole chat stream (no 'cmd-chat-*' toast). Close (magic-diary-close) and Dismiss/Close (magic-diary-done) both dismiss the overlay. Voice+rewrite correctly closes the diary and shows the 'Card rewritten by your voice' success toast (card content visibly updated). Text-channel chat via InsightSheet is unaffected: answer streams inline in the sheet, no diary, no chat toast.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MagicDiaryCard body container", "issue": "No auto-scroll follow: magic-diary-body-wrap is max-h-[45vh] overflow-y-auto but scrollTop stays 0 while text streams (measured scrollHeight 832 vs clientHeight 380 with scrollTop 0). The blinking cursor / newest ink scrolls out of view, so after a few seconds the user watches a static top-of-page while text is written off-screen. Add an effect to scroll the wrap to bottom on each reveal tick (unless the user has manually scrolled up).", "selector": "[data-testid=\"magic-diary-body-wrap\"]", "priority": "HIGH"},
+      {"component": "MagicDiaryCard reveal pacing", "issue": "For a ~2100-char answer the reveal takes ~24s total and finishes ~10s after the SSE stream itself ended (footer sat on 'Ink is flowing' long after the network was done). The accelerate ladder tops out at 4ms/char only when >220 chars behind; consider draining much faster (or chunk-reveal) once streaming===false.", "selector": "[data-testid=\"magic-diary-body\"]", "priority": "MEDIUM"},
+      {"component": "InsightSheet answer", "issue": "Pre-existing (not a regression): the streamed answer renders raw markdown literally — '**5. Scale improved the business over time**' shows the asterisks in the sheet body.", "selector": "[data-testid=\"insight-sheet-body\"]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Magic diary overlay (390x844)", "issues": ["Visual treatment is good: emerald ink, parchment noise, animated ink-stroke divider, blinking cursor, 'Ink is flowing' -> 'The page is still' footer state all render correctly and contrast is adequate", "No visible scroll affordance/fade at the bottom edge of the clipped body, which compounds the missing auto-scroll"]}
+    ]
+  },
+  "test_report_links": ["/app/test_reports/iteration_8.json"],
+  "action_items": [
+    "Auto-scroll [data-testid=magic-diary-body-wrap] to the bottom as characters are revealed so the cursor stays visible (respect user manual scroll-up).",
+    "Speed up the drain of the reveal queue once the SSE stream has completed so the diary doesn't keep writing ~10s after the response is fully received."
+  ],
+  "critical_code_review_comments": [
+    "MagicDiaryCard.jsx: rafRef/cancelAnimationFrame cleanup (line 82) is dead code — reveal uses setTimeout only; remove to avoid confusion.",
+    "Feed.jsx handleVoiceResult opens the diary before mode classification; for rewrite/steer/transform the diary flashes open for ~1-2s and then closes. It works, but consider a neutral 'listening' state or delaying the open until phase:'mode' resolves to chat.",
+    "Feed.jsx is 1243 lines — runCommand/branch/listen logic should move into hooks."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "not tested (frontend-only request)", "frontend": "100% of requested voice-diary scenarios passed; 1 HIGH UX defect (no auto-scroll) found"},
+  "seed_data_creation": "None persisted. Three transient feed sessions generated for topic 'how Amazon became successful'.",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": true,
+  "test_credentials": "No auth in this app; device_id qa-user-1 default.",
+  "context_for_next_testing_agent": "To test the mic without real audio: in page.evaluate override navigator.mediaDevices.getUserMedia to return an AudioContext createMediaStreamDestination().stream.clone() (with an oscillator connected so the blob exceeds the 1200-byte guard) and override window.fetch to intercept '/api/insights/stt' returning {text:'<transcript>'}. Then click [data-testid=mic-btn-0], wait 3s, click [data-testid=voice-stop]. Transcript wording decides the mode: 'Why is this true?' -> chat (diary streams); 'Explain this to me like I am five' -> rewrite (diary closes, card is rewritten + success toast).",
+  "rca_of_the_issue": "The reported bug (chat reply shown as a toast) is fixed: runCommand now branches on channel==='voice' and routes chat deltas into setDiaryText instead of toast.loading, verified with zero [data-sonner-toast] nodes during a full voice chat stream. Remaining defect is presentational: MagicDiaryCard never scrolls its overflow container, so long replies stream out of view."
+}

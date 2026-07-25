@@ -33,6 +33,7 @@ import { trackBehavior } from "@/lib/track";
 import ShareModal from "@/components/ShareModal";
 import VoiceRecorder from "@/components/VoiceRecorder";
 import InsightSheet from "@/components/InsightSheet";
+import MagicDiaryCard from "@/components/MagicDiaryCard";
 import TappableText from "@/components/TappableText";
 import SwipeStack from "@/components/SwipeStack";
 import HotHeaderPill from "@/components/HotHeaderPill";
@@ -83,6 +84,13 @@ export default function Feed() {
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [modalInsight, setModalInsight] = useState(null);
+
+  // Magic Diary — Tom-Riddle-style letter-by-letter stream for voice replies
+  const [diaryOpen, setDiaryOpen] = useState(false);
+  const [diaryPrompt, setDiaryPrompt] = useState("");
+  const [diaryText, setDiaryText] = useState("");
+  const [diaryStreaming, setDiaryStreaming] = useState(false);
+  const [diaryError, setDiaryError] = useState("");
 
   const audioRef = useRef(null);
   const listenModeRef = useRef(false);
@@ -464,6 +472,7 @@ export default function Feed() {
     if (!src) return;
     if (!message?.trim()) return;
     setMicBusy(channel === "voice");
+    const isVoice = channel === "voice";
 
     const payload = {
       session_id: rootSessionId,
@@ -492,17 +501,28 @@ export default function Feed() {
           if (mode === "rewrite") {
             setRewritingId(src.id);
             setRewritingText("");
-            toast.loading("Rewriting this insight…", { id: rewriteToastId });
+            if (!isVoice) toast.loading("Rewriting this insight…", { id: rewriteToastId });
             setBranchLabel("Rewriting");
+            // Voice → rewrite: close the diary; the card itself is the canvas
+            if (isVoice) setDiaryOpen(false);
           } else if (mode === "steer") {
-            toast.loading("Steering your feed…", { id: steerToastId });
+            if (!isVoice) toast.loading("Steering your feed…", { id: steerToastId });
             setLoadingMore(true);
             setBranchLabel("Reshaping");
+            if (isVoice) setDiaryOpen(false);
           } else if (mode === "transform") {
-            toast.loading("Transforming all cards…", { id: transformToastId });
+            if (!isVoice) toast.loading("Transforming all cards…", { id: transformToastId });
             setBranchLabel("Transforming");
+            if (isVoice) setDiaryOpen(false);
           } else if (mode === "chat") {
-            toast.loading("Thinking…", { id: chatToastId });
+            if (isVoice) {
+              // Diary is already open (set in handleVoiceResult) — just mark streaming
+              setDiaryText("");
+              setDiaryStreaming(true);
+              setDiaryError("");
+            } else {
+              toast.loading("Thinking…", { id: chatToastId });
+            }
             setBranchLabel("Thinking");
           }
           continue;
@@ -514,7 +534,11 @@ export default function Feed() {
         }
         if (ev.phase === "delta" && mode === "chat") {
           chatBuffer += ev.delta || "";
-          toast.loading(chatBuffer.slice(-140), { id: chatToastId });
+          if (isVoice) {
+            setDiaryText(chatBuffer);
+          } else {
+            toast.loading(chatBuffer.slice(-140), { id: chatToastId });
+          }
           continue;
         }
         if (ev.phase === "done" && mode === "rewrite" && ev.data) {
@@ -533,7 +557,8 @@ export default function Feed() {
           });
           setRewritingId(null);
           setRewritingText("");
-          toast.success("Updated", { id: rewriteToastId });
+          if (!isVoice) toast.success("Updated", { id: rewriteToastId });
+          else toast.success("Card rewritten by your voice");
           continue;
         }
         if (ev.phase === "done" && mode === "steer" && ev.data) {
@@ -544,7 +569,8 @@ export default function Feed() {
             clone[clone.length - 1] = { ...top, insights: [...top.insights, ...ev.data.insights] };
             return clone;
           });
-          toast.success("Feed steered", { id: steerToastId, description: `"${message.slice(0, 60)}${message.length > 60 ? "…" : ""}"` });
+          if (!isVoice) toast.success("Feed steered", { id: steerToastId, description: `"${message.slice(0, 60)}${message.length > 60 ? "…" : ""}"` });
+          else toast.success("Feed steered by your voice");
           setTimeout(() => scrollToIdx(beforeLen), 200);
           continue;
         }
@@ -556,18 +582,33 @@ export default function Feed() {
             clone[clone.length - 1] = { ...top, insights: ev.data.insights };
             return clone;
           });
-          toast.success("All cards transformed", { id: transformToastId });
+          if (!isVoice) toast.success("All cards transformed", { id: transformToastId });
+          else toast.success("All cards transformed by your voice");
           continue;
         }
         if (ev.phase === "done" && mode === "chat") {
           const finalMsg = chatBuffer.trim() || "Done";
-          toast.success(finalMsg, { id: chatToastId, duration: 8000 });
+          if (isVoice) {
+            setDiaryText(finalMsg);
+            setDiaryStreaming(false);
+          } else {
+            toast.success(finalMsg, { id: chatToastId, duration: 8000 });
+          }
           continue;
         }
         if (ev.phase === "error") throw new Error(ev.message || "Command failed");
       }
     } catch (e) {
-      if (e?.name !== "AbortError") toast.error("Command failed", { id: rewriteToastId });
+      if (e?.name !== "AbortError") {
+        if (isVoice && (mode === "chat" || mode == null)) {
+          setDiaryError("The ink dried. Try speaking again.");
+          setDiaryStreaming(false);
+        } else {
+          toast.error("Command failed", { id: rewriteToastId });
+        }
+      } else if (isVoice && (mode === "chat" || mode == null)) {
+        setDiaryStreaming(false);
+      }
       setRewritingId(null); setRewritingText("");
     } finally {
       setMicBusy(false);
@@ -580,7 +621,22 @@ export default function Feed() {
 
   const handleVoiceResult = async (transcript) => {
     if (!transcript || micBusy) return;
+    // Open the magic diary immediately with the user's spoken words so the
+    // reveal begins before the LLM classifies the command.
+    setDiaryPrompt(transcript);
+    setDiaryText("");
+    setDiaryError("");
+    setDiaryStreaming(true);
+    setDiaryOpen(true);
     await runCommand(transcript, "voice");
+  };
+
+  const closeDiary = () => {
+    setDiaryOpen(false);
+    setDiaryText("");
+    setDiaryPrompt("");
+    setDiaryError("");
+    setDiaryStreaming(false);
   };
 
   // ============ Listen mode ============
@@ -905,6 +961,14 @@ export default function Feed() {
       {/* Modals */}
       <ShareModal open={shareOpen} onClose={() => setShareOpen(false)} insight={modalInsight} />
       <VoiceRecorder open={voiceOpen} onClose={() => setVoiceOpen(false)} onResult={handleVoiceResult} />
+      <MagicDiaryCard
+        open={diaryOpen}
+        prompt={diaryPrompt}
+        fullText={diaryText}
+        streaming={diaryStreaming}
+        error={diaryError}
+        onClose={closeDiary}
+      />
       <InsightSheet
         open={sheetOpen}
         onClose={() => setSheetOpen(false)}
