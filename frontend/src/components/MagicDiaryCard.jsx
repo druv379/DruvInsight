@@ -35,6 +35,8 @@ export default function MagicDiaryCard({
   const lastTickRef = useRef(0);
   const bodyWrapRef = useRef(null);
   const userScrolledUpRef = useRef(false);
+  const lastAutoScrollTopRef = useRef(0);
+  const rafRef = useRef(null);
 
   // Reset counters whenever the diary is opened for a new prompt
   useEffect(() => {
@@ -43,16 +45,34 @@ export default function MagicDiaryCard({
       setPromptRevealed(0);
       lastTickRef.current = 0;
       userScrolledUpRef.current = false;
+      lastAutoScrollTopRef.current = 0;
     }
   }, [open, prompt]);
 
-  // Track user manual scroll-up so we don't fight them
+  // Track user manual scroll-up so we don't fight them.
+  // Deterministic: only mark "user scrolled up" when scrollTop is *lower*
+  // than our last programmatic scroll — programmatic scroll events (which
+  // fire a frame after we set scrollTop) will match lastAutoScrollTopRef
+  // and be ignored, so the auto-scroll cannot latch off by accident.
   useEffect(() => {
     const el = bodyWrapRef.current;
     if (!el) return;
     const onScroll = () => {
-      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-      userScrolledUpRef.current = !nearBottom;
+      const st = el.scrollTop;
+      const last = lastAutoScrollTopRef.current;
+      // Programmatic scroll (or noise around it) — ignore
+      if (Math.abs(st - last) <= 2) return;
+      // User scrolled UP relative to the last auto position
+      if (st < last - 2) {
+        userScrolledUpRef.current = true;
+        return;
+      }
+      // User scrolled all the way back to bottom — resume follow
+      const atBottom = el.scrollHeight - st - el.clientHeight < 12;
+      if (atBottom) {
+        userScrolledUpRef.current = false;
+        lastAutoScrollTopRef.current = st;
+      }
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);
@@ -66,31 +86,48 @@ export default function MagicDiaryCard({
     return () => clearTimeout(t);
   }, [open, prompt, promptRevealed]);
 
-  // Reveal the streaming body chars. Base ~22ms/char, accelerating as the
-  // buffer grows so we never lag audibly behind the SSE stream. Once the
-  // stream has ended, drain the remainder quickly (a "flick of the quill").
+  // Reveal the streaming body chars using requestAnimationFrame so we can
+  // deliver *chunks* per frame instead of one-char-per-timeout. This keeps
+  // the letter-by-letter feel while ensuring we can drain thousands of
+  // characters in ~1s once the SSE stream is complete.
   useEffect(() => {
     if (!open) return;
-    if (promptRevealed < (prompt?.length || 0)) return; // wait until prompt typed
-    const total = fullText?.length || 0;
-    if (revealed >= total) return;
+    if (promptRevealed < (prompt?.length || 0)) return; // wait for prompt
 
-    const behind = total - revealed;
-    let delay;
-    if (!streaming) {
-      // Drain fast once the network is done
-      delay = behind > 80 ? 2 : behind > 20 ? 6 : 14;
-    } else {
-      delay =
-        behind > 220 ? 3 :
-        behind > 120 ? 6 :
-        behind > 60  ? 10 :
-        behind > 30  ? 16 :
-                       22;
-    }
+    let cancelled = false;
 
-    const t = setTimeout(() => setRevealed((n) => Math.min(total, n + 1)), delay);
-    return () => clearTimeout(t);
+    const tick = () => {
+      if (cancelled) return;
+      const total = fullText?.length || 0;
+      if (revealed >= total) {
+        rafRef.current = null;
+        return;
+      }
+      const behind = total - revealed;
+
+      // Chunk size per frame. While streaming, keep a slow, readable
+      // typewriter feel — but never fall further than ~1.5s behind. Once
+      // streaming stops, drain everything in ~60 frames (~1s @ 60fps).
+      let chunk;
+      if (!streaming) {
+        chunk = Math.max(6, Math.ceil(behind / 60));
+      } else if (behind > 800)  chunk = 24;
+      else if (behind > 400)    chunk = 12;
+      else if (behind > 180)    chunk = 6;
+      else if (behind > 80)     chunk = 3;
+      else if (behind > 30)     chunk = 2;
+      else                       chunk = 1;
+
+      setRevealed((n) => Math.min(total, n + chunk));
+      rafRef.current = requestAnimationFrame(tick);
+    };
+
+    rafRef.current = requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    };
   }, [open, fullText, revealed, promptRevealed, prompt, streaming]);
 
   // Auto-scroll body wrap to bottom as new characters appear (unless the
@@ -102,7 +139,11 @@ export default function MagicDiaryCard({
     if (userScrolledUpRef.current) return;
     // Only bother when the body actually overflows
     if (el.scrollHeight - el.clientHeight > 8) {
-      el.scrollTop = el.scrollHeight;
+      const target = el.scrollHeight;
+      el.scrollTop = target;
+      // Remember the position we set so the scroll handler can distinguish
+      // programmatic from user scrolls.
+      lastAutoScrollTopRef.current = el.scrollTop;
     }
   }, [open, revealed, promptRevealed]);
 

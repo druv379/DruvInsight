@@ -1,0 +1,37 @@
+{
+  "summary": "Frontend-only retest of the two MagicDiaryCard fixes (lastAutoScrollTopRef follow + rAF chunked reveal) on the preview URL, mobile 390x844, real voice path (getUserMedia stubbed with an AudioContext oscillator created inside the call after the mic gesture; only POST /api/insights/stt mocked in-browser). Run 1 (11,675-char chat reply): auto-scroll followed the cursor for the ENTIRE stream — 2,173 overflow samples at 100ms, only 1 sample with lag>24px (26px), max lag 26px, longest bad run 0.1s, final lag 0px, no latch-off at any point (previous iteration froze 10,478px behind for ~50s). Run 2 (8,323-char reply, rAF sampler): (a) manual scroll-up pause WORKS — after wheel-up to top, scrollTop held at 0 for 3s while text grew 1,692 -> 2,784 chars; (b) scroll-back-to-bottom RE-ENGAGES follow — after wheeling back down, lag was 0px immediately and still 0px 3s later while text kept growing (this is the new behaviour, previously irreversible); (c) POST-STREAM DRAIN = 3.64s (SSE /api/insights/command/stream responseEnd 51.79s -> last text growth AND footer switching to 'The page is still' / button label 'Close' at 55.43s). Huge improvement over the 74.4s of iteration 9, but still ~2x the <=1.5s target. Non-regression: prompt types out fully (94 chars) with cursor, ink-stroke divider path animates, ZERO sonner toasts during the whole voice+chat flow in both runs (maxToasts=0), magic-diary-done and magic-diary-close each dismiss the overlay (count 0 after click) and the feed card stays intact. NOT VERIFIED: the voice+rewrite regression — the third run could not reach the feed because Tavily web-search quota is exhausted ('Web-search quota exhausted (Tavily). Please upgrade your Tavily plan') so no new topic can be researched; that key needs a top-up before rewrite can be retested.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/insights/research (topic generation)", "issue": "Tavily quota exhausted mid-testing -> Loading screen shows 'RESEARCH FAILED / Web-search quota exhausted (Tavily)'. Error UI itself is correct (message + Try Again + Home), but no new feed can be created until the key is topped up."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MagicDiaryCard post-stream drain", "issue": "Improved but still above target: 3.64s to reveal the remaining backlog after SSE responseEnd for an 8.3k-char reply (target ~1.5s). The post-stream chunk is ceil(remaining/60) which assumes 60fps, but re-rendering the full multi-kilobyte text node each frame drops the effective frame rate to ~16fps. If the ~1s target matters, use a time-budgeted drain (chars proportional to elapsed ms) instead of a per-frame count.", "selector": "[data-testid=\"magic-diary-body\"]", "priority": "LOW"},
+      {"component": "MagicDiaryCard body", "issue": "Pre-existing (unchanged): markdown renders literally — '## The core mechanism in one sentence' and '**cause-and-effect diagram**' show raw asterisks/hashes in the diary text.", "selector": "[data-testid=\"magic-diary-body\"]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Magic diary overlay (390x844)", "issues": ["Still no bottom fade / scroll affordance on the clipped body when the user has manually scrolled up and text continues below"]}
+    ]
+  },
+  "test_report_links": ["/app/test_reports/iteration_10.json"],
+  "action_items": [
+    "Optional (LOW): make the post-stream drain time-budgeted rather than frame-count based so an 11k-char reply finishes in ~1s instead of ~3.6s.",
+    "Top up the TAVILY_API_KEY quota — new topic research currently fails, which blocks the voice+rewrite regression retest.",
+    "Optional (LOW): render markdown (or strip **/##) in the diary body and InsightSheet."
+  ],
+  "critical_code_review_comments": [
+    "MagicDiaryCard.jsx L57-79: the lastAutoScrollTopRef comparison is deterministic and fixed the latch-off; verified over a 2,173-sample stream with only one 26px transient.",
+    "MagicDiaryCard.jsx L93-131: the rAF effect re-runs on every `revealed` change (cleanup + cancelAnimationFrame + reschedule each frame). It works, but a single self-scheduling loop reading refs would avoid ~1 effect teardown per frame and would recover the throughput needed for the ~1s drain."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "not tested (frontend-only request)", "frontend": "3.5 of 4 requested checks pass — auto-scroll follow PASS, manual pause + resume PASS, post-stream drain PARTIAL (3.64s vs <=1.5s target, was 74.4s), no-regression PASS except voice+rewrite which was blocked by the exhausted Tavily quota."},
+  "seed_data_creation": "None persisted; three transient feed sessions for topic 'how Amazon became successful' (third failed on Tavily quota).",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": true,
+  "test_credentials": "No auth in this app; device_id default.",
+  "context_for_next_testing_agent": "Working harness (same as iteration 9, confirmed again): add_init_script that (1) overrides navigator.mediaDevices.getUserMedia to build the AudioContext INSIDE the call and ac.resume(), (2) wraps window.fetch mocking only '/api/insights/stt', (3) installs a PerformanceObserver on resource entries matching '/api/insights/command/stream' for responseEnd, and (4) an rAF poller reading [data-testid=magic-diary-body-wrap] scrollTop/scrollHeight/clientHeight + body textContent.length. NOTE: do NOT detect completion via document.body.innerText.includes('The page is still') — CSS text-transform:uppercase makes innerText return 'THE PAGE IS STILL'. Detect completion via the [data-testid=magic-diary-done] label flipping to 'Close', or by the body length ceasing to grow. Flow: topic-input -> start-swiping-button -> dir-skip -> insight-card-0 -> mic-btn-0 -> wait 3.5s -> voice-stop. Chat transcript used: 'Why is this true? Walk me through every underlying factor with detailed examples for each one.' Manual scroll simulated with page.mouse.wheel over the wrap centre. Tavily quota was exhausted at the end of this iteration.",
+  "rca_of_the_issue": "Both iteration-9 defects are resolved at the mechanism level: the scroll handler now compares scrollTop against lastAutoScrollTopRef so programmatic scrolls can never latch the follow off, and reaching the bottom clears the flag; the rAF chunked reveal removed the ~4ms setTimeout clamp so the drain fell from 74.4s to 3.6s. The residual 3.6s (vs 1s intended) is because the ceil(remaining/60) chunk assumes 60fps while re-rendering an 8-11k-char text node each frame runs closer to 16fps."
+}
