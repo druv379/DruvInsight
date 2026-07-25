@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -1015,15 +1015,68 @@ function InsightCard({
   const contentRef = useRef(null);
   const [isOverflowing, setIsOverflowing] = useState(false);
 
+  // ---- Auto-fit: truncate body text at a sentence boundary so a card
+  // never ends mid-sentence. Iteratively drops the trailing sentence and
+  // re-measures until the paragraph fits inside the visible box.
+  const fullText = insight?.text || "";
+  const [fittedText, setFittedText] = useState(fullText);
+
+  // Reset when the underlying text or card identity changes
+  useEffect(() => {
+    setFittedText(fullText);
+  }, [insight?.id, fullText]);
+
+  // Iteratively shrink to fit. Each render trims at most one sentence,
+  // which triggers another layout and another measurement — converges
+  // in O(sentences) frames (usually 2-6). Skipped while rewriting so the
+  // streaming EmergingText isn't clipped.
+  useLayoutEffect(() => {
+    if (isRewriting) return;
+    const el = contentRef.current;
+    if (!el) return;
+    const overflow = el.scrollHeight - el.clientHeight;
+    setIsOverflowing(overflow > 2);
+    if (overflow <= 2) return;
+    if (!fittedText) return;
+
+    // Split into sentences, preserving the closing punctuation + trailing
+    // whitespace so joining is lossless. Falls back to word-boundary if
+    // the text has no sentence terminators.
+    const sentences =
+      fittedText.match(/[^.!?]+[.!?]+["')\]]*\s*/g) ||
+      fittedText.split(/(?<=\s)/);
+
+    if (sentences.length <= 1) {
+      // Single sentence still overflows — hard word-boundary trim as a
+      // safety net so it never ends mid-word.
+      const words = fittedText.trimEnd().split(/\s+/);
+      if (words.length <= 4) return; // give up (leave the fade)
+      const shorter = words.slice(0, -Math.max(1, Math.floor(words.length * 0.1))).join(" ").replace(/[,;:—-]+$/, "") + "…";
+      if (shorter && shorter !== fittedText) setFittedText(shorter);
+      return;
+    }
+
+    // Drop the last sentence, keep clean punctuation + ellipsis
+    const trimmed = sentences.slice(0, -1).join("").replace(/\s+$/, "").replace(/…+$/, "").replace(/[,;:—-]+$/, "");
+    if (!trimmed) return;
+    const next = trimmed + "…";
+    if (next !== fittedText) setFittedText(next);
+  }, [fittedText, isRewriting, insight?.headline, showInteractionHint]);
+
   useEffect(() => {
     const el = contentRef.current;
     if (!el) return;
     const check = () => setIsOverflowing(el.scrollHeight > el.clientHeight + 4);
     check();
-    const ro = new ResizeObserver(check);
+    const ro = new ResizeObserver(() => {
+      // Reset to full text on resize so the fit loop re-runs against
+      // the new available height.
+      setFittedText(fullText);
+      check();
+    });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [insight?.text, insight?.headline, insight?.source_title, rewritingText, showInteractionHint]);
+  }, [fullText]);
 
   return (
     <section
@@ -1096,7 +1149,7 @@ function InsightCard({
             ) : (
               <p className="font-editorial text-lg leading-[1.55] text-white/90 sm:text-xl"
                  data-testid={`insight-text-${idx}`}>
-                <TappableText text={insight.text || ""} onWordTap={onWordTap} disabled={branchActive} />
+                <TappableText text={fittedText || ""} onWordTap={onWordTap} disabled={branchActive} />
               </p>
             )}
 

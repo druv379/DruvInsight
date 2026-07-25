@@ -154,8 +154,12 @@ export const fetchQuestions = (payload) =>
 export const fetchHotTopics = () => api.get("/insights/hot").then((r) => r.data);
 
 // SSE stream — yields events {phase:'start'|'card'|'done'|'error', ...}
-export const streamHotTopics = (opts) =>
-  sseJson(`${API}/insights/hot/stream`, {}, { ...(opts || {}), method: "GET" });
+// Pass { fresh: true } to bypass the server-side 20-min cache (regenerate).
+export const streamHotTopics = (opts) => {
+  const { fresh, ...rest } = opts || {};
+  const qs = fresh ? "?fresh=1" : "";
+  return sseJson(`${API}/insights/hot/stream${qs}`, {}, { ...rest, method: "GET" });
+};
 
 // ============ Interest Onboarding (Spotify-style) ============
 

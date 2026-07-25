@@ -2662,19 +2662,28 @@ async def hot_topics():
 
 
 @api_router.get("/insights/hot/stream")
-async def hot_topics_stream():
+async def hot_topics_stream(fresh: int = 0):
     """SSE variant of /insights/hot — emits each card as its blueprint
     finishes so the Landing page can progressively populate the deck
-    instead of waiting for all 12 to finish."""
+    instead of waiting for all 12 to finish.
+
+    Query params:
+        fresh=1  Bypass the 20-min in-memory cache and regenerate.
+    """
     import time
 
     async def event_gen():
         yield _sse({"phase": "start", "total": len(HOT_BLUEPRINTS)})
 
-        # Fresh cache → emit everything at once then done
+        # Fresh cache → emit everything at once then done (unless caller
+        # explicitly asked for a regenerated batch).
         now = time.time()
         cached = _HOT_CACHE.get("cards")
-        if cached and (now - _HOT_CACHE.get("ts", 0)) < _HOT_CACHE_TTL_SEC:
+        if (
+            not fresh
+            and cached
+            and (now - _HOT_CACHE.get("ts", 0)) < _HOT_CACHE_TTL_SEC
+        ):
             for c in cached:
                 yield _sse({"phase": "card", "card": c})
             yield _sse({"phase": "done", "generated_at": _HOT_CACHE.get("generated_at", "")})

@@ -5,6 +5,7 @@ import {
   Link as LinkIcon,
   Flame,
   ArrowUp,
+  ArrowsClockwise,
 } from "@phosphor-icons/react";
 import { streamHotTopics } from "@/lib/api";
 
@@ -38,9 +39,12 @@ export default function HotFeed() {
   const [activeIdx, setActiveIdx] = useState(0);
   const [hasSwiped, setHasSwiped] = useState(false);
   const [containerH, setContainerH] = useState(640);
+  const [genToken, setGenToken] = useState(0); // bump to trigger a regenerate
   const containerRef = useRef(null);
   const y = useMotionValue(0);
   const lastTapRef = useRef({ time: 0, timeoutId: null });
+
+  const isRegenerating = loading && genToken > 0 && rawCards.length === 0;
 
   // Canonical order = blueprint_index (server-defined) so Politics/Pradhan
   // stays position 0 regardless of SSE arrival order.
@@ -52,13 +56,16 @@ export default function HotFeed() {
     [rawCards],
   );
 
-  // Progressively load hot cards via SSE — first card unblocks the UI
+  // Progressively load hot cards via SSE — first card unblocks the UI.
+  // Re-runs whenever `genToken` changes (Regenerate button).
   useEffect(() => {
     const ac = new AbortController();
     let cancelled = false;
     (async () => {
       try {
-        for await (const ev of streamHotTopics({ signal: ac.signal })) {
+        // First run uses cache; regenerates force fresh
+        const fresh = genToken > 0;
+        for await (const ev of streamHotTopics({ signal: ac.signal, fresh })) {
           if (cancelled) return;
           if (ev.phase === "start") {
             setExpectedTotal(ev.total || 12);
@@ -83,7 +90,18 @@ export default function HotFeed() {
       cancelled = true;
       try { ac.abort(); } catch { /* noop */ }
     };
-  }, []);
+  }, [genToken]);
+
+  const handleRegenerate = () => {
+    // Reset UI immediately so the first *new* card is felt as instant.
+    setRawCards([]);
+    setError(false);
+    setLoading(true);
+    setActiveIdx(0);
+    setHasSwiped(false);
+    y.set(0);
+    setGenToken((t) => t + 1);
+  };
 
   // Measure container height for framer drag math — re-runs when the
   // real container mounts (after the first card arrives, replacing the
@@ -137,13 +155,18 @@ export default function HotFeed() {
   if (loading && cards.length === 0) {
     return (
       <section className="mx-auto w-full max-w-xl px-5 sm:px-0" data-testid="hot-feed-loading">
-        <HotHeader />
+        <HotHeader onRegenerate={handleRegenerate} regenerating={isRegenerating} disableRegen />
         <div className="relative mx-auto h-[calc(100dvh-160px)] max-h-[820px] min-h-[500px] w-full max-w-md overflow-hidden rounded-3xl border border-white/10 bg-white/[0.02]">
           <div className="absolute inset-0 animate-pulse bg-gradient-to-b from-white/[0.03] via-transparent to-white/[0.03]" />
           <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 px-8 text-center">
             <div className="mx-auto mb-4 h-3 w-24 animate-pulse rounded-full bg-white/10" />
             <div className="mx-auto mb-3 h-8 w-3/4 animate-pulse rounded-full bg-white/10" />
             <div className="mx-auto h-3 w-5/6 animate-pulse rounded-full bg-white/10" />
+            {isRegenerating && (
+              <p className="mt-6 font-ui text-[10px] uppercase tracking-[0.28em] text-white/40">
+                Fetching a fresh pulse…
+              </p>
+            )}
           </div>
         </div>
       </section>
@@ -153,7 +176,7 @@ export default function HotFeed() {
   if (error || !cards.length) {
     return (
       <section className="mx-auto w-full max-w-xl px-5 sm:px-0" data-testid="hot-feed-empty">
-        <HotHeader />
+        <HotHeader onRegenerate={handleRegenerate} regenerating={isRegenerating} />
         <div className="mx-auto flex h-[280px] w-full max-w-md items-center justify-center rounded-3xl border border-white/10 bg-white/[0.02] px-8 text-center">
           <p className="font-editorial text-sm italic text-white/50">
             The Pulse is warming up. Refresh in a minute — or start with your own spark below.
@@ -165,7 +188,14 @@ export default function HotFeed() {
 
   return (
     <section className="mx-auto w-full max-w-xl px-5 sm:px-0" data-testid="hot-feed">
-      <HotHeader activeIdx={activeIdx} total={cards.length} expected={expectedTotal} streaming={loading} />
+      <HotHeader
+        activeIdx={activeIdx}
+        total={cards.length}
+        expected={expectedTotal}
+        streaming={loading}
+        onRegenerate={handleRegenerate}
+        regenerating={isRegenerating}
+      />
 
       <div
         ref={containerRef}
@@ -240,7 +270,16 @@ export default function HotFeed() {
   );
 }
 
-function HotHeader({ activeIdx = 0, total = 0, expected = 12, streaming = false }) {
+function HotHeader({
+  activeIdx = 0,
+  total = 0,
+  expected = 12,
+  streaming = false,
+  onRegenerate,
+  regenerating = false,
+  disableRegen = false,
+}) {
+  const canRegen = typeof onRegenerate === "function" && !disableRegen && !regenerating;
   return (
     <div className="mx-auto mb-4 flex w-full max-w-md items-center justify-between">
       <div className="flex items-center gap-2">
@@ -260,21 +299,21 @@ function HotHeader({ activeIdx = 0, total = 0, expected = 12, streaming = false 
           </p>
         </div>
       </div>
-      {total > 0 && (
-        <div className="flex items-center gap-2">
-          {streaming && total < expected && (
-            <span
-              className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5 font-ui text-[9px] uppercase tracking-[0.22em] text-white/55"
-              data-testid="hot-streaming"
-            >
-              <motion.span
-                animate={{ opacity: [0.4, 1, 0.4] }}
-                transition={{ repeat: Infinity, duration: 1.2 }}
-                className="h-1 w-1 rounded-full bg-white/80"
-              />
-              Loading {total}/{expected}
-            </span>
-          )}
+      <div className="flex items-center gap-2">
+        {total > 0 && streaming && total < expected && (
+          <span
+            className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5 font-ui text-[9px] uppercase tracking-[0.22em] text-white/55"
+            data-testid="hot-streaming"
+          >
+            <motion.span
+              animate={{ opacity: [0.4, 1, 0.4] }}
+              transition={{ repeat: Infinity, duration: 1.2 }}
+              className="h-1 w-1 rounded-full bg-white/80"
+            />
+            Loading {total}/{expected}
+          </span>
+        )}
+        {total > 0 && (
           <span
             className="font-ui text-[10px] uppercase tracking-[0.28em] text-white/45"
             data-testid="hot-progress"
@@ -283,8 +322,38 @@ function HotHeader({ activeIdx = 0, total = 0, expected = 12, streaming = false 
             <span className="mx-1 text-white/20">/</span>
             {String(total).padStart(2, "0")}
           </span>
-        </div>
-      )}
+        )}
+        {typeof onRegenerate === "function" && (
+          <button
+            type="button"
+            onClick={canRegen ? onRegenerate : undefined}
+            disabled={!canRegen}
+            data-testid="hot-regenerate-btn"
+            aria-label="Regenerate Hot Now cards"
+            title="Regenerate — fetch a fresh pulse"
+            className={`inline-flex items-center gap-1 rounded-full border border-white/12 px-2 py-1 font-ui text-[9px] uppercase tracking-[0.22em] transition-all no-tap-zoom ${
+              canRegen
+                ? "bg-white/[0.04] text-white/80 hover:border-white/25 hover:bg-white/[0.08] hover:text-white active:scale-95"
+                : "bg-white/[0.02] text-white/35 cursor-wait"
+            }`}
+          >
+            <motion.span
+              animate={regenerating ? { rotate: 360 } : { rotate: 0 }}
+              transition={
+                regenerating
+                  ? { repeat: Infinity, duration: 1.1, ease: "linear" }
+                  : { duration: 0.2 }
+              }
+              className="flex items-center justify-center"
+            >
+              <ArrowsClockwise size={11} weight="bold" />
+            </motion.span>
+            <span data-testid="hot-regenerate-label">
+              {regenerating ? "Refreshing" : "Regenerate"}
+            </span>
+          </button>
+        )}
+      </div>
     </div>
   );
 }
