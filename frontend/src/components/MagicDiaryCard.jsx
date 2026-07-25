@@ -2,6 +2,24 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Feather, BookmarkSimple } from "@phosphor-icons/react";
 
+// Strip the raw markdown symbols so the "magic ink" reads as clean prose
+// instead of literal asterisks and hashes. Handwritten diaries have no **.
+function stripMagicMarkdown(s) {
+  if (!s) return "";
+  return s
+    // Heading marks at line start: ## Heading, ### Heading
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    // Bold + italic wrappers **text** / *text* / __text__ / _text_
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/__(.+?)__/g, "$1")
+    .replace(/(^|[^*])\*(?!\s)([^*\n]+?)\*(?!\*)/g, "$1$2")
+    .replace(/(^|[^_])_(?!\s)([^_\n]+?)_(?!_)/g, "$1$2")
+    // Inline code `x` -> x
+    .replace(/`([^`\n]+)`/g, "$1")
+    // Bullet dashes/asterisks at line start
+    .replace(/^\s{0,3}[-*]\s+/gm, "· ");
+}
+
 /**
  * MagicDiaryCard
  *
@@ -160,7 +178,7 @@ export default function MagicDiaryCard({
     [prompt, promptRevealed]
   );
   const shownBody = useMemo(
-    () => (fullText || "").slice(0, revealed),
+    () => stripMagicMarkdown((fullText || "").slice(0, revealed)),
     [fullText, revealed]
   );
 
