@@ -32,8 +32,9 @@ export default function MagicDiaryCard({
   // Number of prompt chars revealed (typed on open)
   const [promptRevealed, setPromptRevealed] = useState(0);
 
-  const rafRef = useRef(null);
   const lastTickRef = useRef(0);
+  const bodyWrapRef = useRef(null);
+  const userScrolledUpRef = useRef(false);
 
   // Reset counters whenever the diary is opened for a new prompt
   useEffect(() => {
@@ -41,8 +42,21 @@ export default function MagicDiaryCard({
       setRevealed(0);
       setPromptRevealed(0);
       lastTickRef.current = 0;
+      userScrolledUpRef.current = false;
     }
   }, [open, prompt]);
+
+  // Track user manual scroll-up so we don't fight them
+  useEffect(() => {
+    const el = bodyWrapRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+      userScrolledUpRef.current = !nearBottom;
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [open]);
 
   // Type the user's prompt at ~28ms/char once open
   useEffect(() => {
@@ -52,8 +66,9 @@ export default function MagicDiaryCard({
     return () => clearTimeout(t);
   }, [open, prompt, promptRevealed]);
 
-  // Reveal the streaming body chars ~24ms each, but accelerate if we're
-  // falling far behind (avoid endless queue).
+  // Reveal the streaming body chars. Base ~22ms/char, accelerating as the
+  // buffer grows so we never lag audibly behind the SSE stream. Once the
+  // stream has ended, drain the remainder quickly (a "flick of the quill").
   useEffect(() => {
     if (!open) return;
     if (promptRevealed < (prompt?.length || 0)) return; // wait until prompt typed
@@ -61,17 +76,35 @@ export default function MagicDiaryCard({
     if (revealed >= total) return;
 
     const behind = total - revealed;
-    // Base 24ms/char, faster as the buffer grows so we don't lag audibly
-    const delay =
-      behind > 220 ? 4 :
-      behind > 120 ? 8 :
-      behind > 60  ? 14 :
-      behind > 30  ? 18 :
-                     24;
+    let delay;
+    if (!streaming) {
+      // Drain fast once the network is done
+      delay = behind > 80 ? 2 : behind > 20 ? 6 : 14;
+    } else {
+      delay =
+        behind > 220 ? 3 :
+        behind > 120 ? 6 :
+        behind > 60  ? 10 :
+        behind > 30  ? 16 :
+                       22;
+    }
 
     const t = setTimeout(() => setRevealed((n) => Math.min(total, n + 1)), delay);
     return () => clearTimeout(t);
-  }, [open, fullText, revealed, promptRevealed, prompt]);
+  }, [open, fullText, revealed, promptRevealed, prompt, streaming]);
+
+  // Auto-scroll body wrap to bottom as new characters appear (unless the
+  // user manually scrolled up).
+  useEffect(() => {
+    if (!open) return;
+    const el = bodyWrapRef.current;
+    if (!el) return;
+    if (userScrolledUpRef.current) return;
+    // Only bother when the body actually overflows
+    if (el.scrollHeight - el.clientHeight > 8) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [open, revealed, promptRevealed]);
 
   // When the stream ends and we've drained the queue we consider it "done"
   const doneWriting =
@@ -79,7 +112,7 @@ export default function MagicDiaryCard({
     revealed >= (fullText?.length || 0) &&
     promptRevealed >= (prompt?.length || 0);
 
-  useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
+  const cursorVisible = !doneWriting || streaming;
 
   const shownPrompt = useMemo(
     () => (prompt || "").slice(0, promptRevealed),
@@ -89,8 +122,6 @@ export default function MagicDiaryCard({
     () => (fullText || "").slice(0, revealed),
     [fullText, revealed]
   );
-
-  const cursorVisible = !doneWriting || streaming;
 
   return (
     <AnimatePresence>
@@ -201,6 +232,7 @@ export default function MagicDiaryCard({
 
             {/* Body — streaming reveal */}
             <div
+              ref={bodyWrapRef}
               className="relative min-h-[140px] max-h-[45vh] overflow-y-auto pr-1"
               data-testid="magic-diary-body-wrap"
             >
