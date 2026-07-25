@@ -1,0 +1,23 @@
+{
+  "summary": "Re-verified back-button behavior only, per request. Executed full E2E flow: Landing → 'AI startups history' → Directions → direction-card-0 → Feed. Verified progress '01/12' on load. Performed ONE upward swipe (y=700→200, 15 steps) → progress advanced to '02/12', insight-card-1 visible. Clicked [data-testid=back-home] ONCE → URL became /directions in a single click and insight cards were unmounted. Optional deep-card check: swiped 2 more times to reach '03/12', clicked back-home once → URL became /directions in a single click. Fix in Feed.jsx (removing card-by-card popstate at stackDepth 0) works correctly at any activeIdx.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Feed.jsx line 697: back-home button correctly uses navigate(-1) directly when stackDepth===0, independent of activeIdx — matches the applied fix.",
+    "Feed.jsx lines 109-126 popstate handler correctly separates nested-deck pop (deckStack.length>1) from main-deck navigate(-1); no card-by-card handling remains."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (not requested)", "frontend": "100% (4/4 back-button assertions passed)"},
+  "seed_data_creation": "None",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Back-button behavior on /feed is fully fixed and verified. From main deck at any activeIdx (0, 1, 2, ...), a single click on [data-testid=back-home] navigates to /directions. Nested decks (deeper/explain/answer) still pop the deck via [data-testid=deck-back] as expected.",
+  "rca_of_issue": "Prior bug: on-screen back-home button called navigate(-1) which triggered popstate handler that had a card-by-card pop branch, causing multi-click return. Fix removed that card-by-card branch; on main deck popstate now unconditionally navigates to previous page. Verified single-click behavior at activeIdx 1 and 2."
+}

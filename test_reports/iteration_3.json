@@ -1,0 +1,33 @@
+{
+  "summary": "Frontend-only UI verification of 3 fixes on the React web app. SINGLE-SWIPE FIX: PASS. BACK BUTTON FIX: PARTIAL PASS (browser-back from card 0 correctly lands on /directions, but the on-screen back-home button after swiping requires multiple clicks because the popstate handler still does card-by-card navigation before leaving the page). direction-card-{idx} testIDs: PASS (0,1,2,3 all present). All required feed testIDs present (save-btn-0, sheet-btn-0, listen-btn-0, regenerate-btn-0, mic-btn-0, share-top, back-home). Landing layout correct (headline + chip grid above topic input + 'Or type a topic' divider + topic input below). End-to-end flow Landing → Directions → Loading → Feed works, insights generated in ~15s. Also caught during exploration: Landing has TWO 'START SWIPING' submit paths (one inside InterestOnboarding, one for the topic input) and two inputs — the topic-input is the SECOND input on the page (input[0] is 'OR ADD YOUR OWN' custom-interest field inside the onboarding component), which could confuse E2E tests that grab the first input by default.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "Feed.jsx back-home button + popstate handler",
+        "issue": "When user has swiped to card N>0 on the main deck (stackDepth 0), tapping the visible back-home button does NOT go to /directions in one click. It instead scrolls back one card at a time (progress 02/12 → 01/12) and only leaves /feed once the user is on card 0 and clicks back-home again. The user story explicitly states 'ONE click of back-home from any card must land on /directions'. Root cause: the button's onClick fires navigate(-1), which triggers popstate. The popstate handler's Case B (curIdx > 0) intercepts and does scrollToIdx(curIdx - 1) + pushState, preventing the browser back. The on-screen back should call navigate(-1) *bypassing* the card-by-card popstate logic (e.g., set a ref flag to make the next popstate skip Case B, or call navigate('/directions', { replace: false }) directly). Reference: /app/frontend/src/pages/Feed.jsx:109-134 (onPop) and :703-710 (back-home onClick).",
+        "testID": "back-home",
+        "priority": "HIGH"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Fix back-home on-screen button so ONE click at stackDepth 0 unconditionally navigates to /directions, regardless of activeIdx. Suggested approach: (a) add a ref (e.g. skipCardBackRef) that back-home sets to true before calling navigate(-1); the popstate handler skips Case B when this flag is set, then resets it. Or (b) have back-home directly call navigate('/directions') without going through history.back. Ensure browser-back on card N still walks card-by-card (that behavior is currently correct and often desired).",
+    "OPTIONAL: Consider making the topic-input the FIRST focusable input on Landing (or add a data-testid='topic-input' to it) so tests do not accidentally grab the InterestOnboarding 'OR ADD YOUR OWN' field. Currently input[0]='Bauhaus, DAO governance…' (interest chip adder) and input[1]='e.g. how Amazon became successful' (real topic input). This is not a bug per se but a testing/UX foot-gun."
+  ],
+  "critical_code_review_comments": [
+    "Feed.jsx onPop handler runs card-by-card back on stackDepth 0 (Case B). The on-screen back-home button reuses navigate(-1) which triggers the same handler — this is what causes the multi-click issue. Consider separating the two intents (button back vs browser back).",
+    "Landing.jsx: the topic input has no dedicated testID (e.g., data-testid='topic-input'). Given the presence of another 'OR ADD YOUR OWN' input on the same page, a testID here would make tests deterministic."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "not tested (per request)", "frontend": "6/7 checks passed (85.7%)"},
+  "seed_data_creation": "None",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The SINGLE-SWIPE fix is fully verified — one mouse-drag from y=700→y=200 with 15 steps advances 01/12 → 02/12 and insight-card-1 becomes centered. The remaining unresolved bug is the back-home multi-click issue described above. When re-testing, use input[placeholder*='Amazon'] to target the real topic input, not the first input on the page. Feed generation via /directions → /loading → /feed took ~15s in this run (Tavily+LLM).",
+  "rca_of_issue": "Back-home button bug RCA: (1) Feed.jsx line 705 onClick calls navigate(-1) for stackDepth 0. (2) navigate(-1) fires window popstate event. (3) The popstate listener (lines 109-134) runs and evaluates Case B (main deck at activeIdx>0). (4) Case B calls scrollToIdx(curIdx - 1) and pushState({feedGuard:true}), so the browser is 'restored' to /feed and the actual back-navigation is swallowed. (5) User perceives the back button as 'not working' or requiring N+1 clicks. Reproduction: Land on /feed, swipe once so progress reads 02/12, click [data-testid='back-home']. Expected: pathname='/directions'. Actual: pathname='/feed' with progress='01/12'. Only the second click (when at card 0) reaches /directions."
+}

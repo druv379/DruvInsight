@@ -1,0 +1,49 @@
+{
+  "summary": "Smoke tested backend + frontend for Insight Swipe. Frontend Landing loads correctly and renders cached Hot Now cards, but critical LLM-backed backend endpoints (interests/expand, insights/directions, insights/generate) all fail with 500/502 due to Emergent LLM key budget exhaustion (Max budget: 0.001 already exceeded at cost 0.014245). Hot feed only returns 3 cached cards (spec says >=8) because prior generation was truncated by the same budget limit.",
+  "tested_scope": ["backend", "frontend", "integration"],
+  "passed": [
+    "GET /api/ -> {service:'Insight Swipe API', status:'ok'}",
+    "GET /api/interests/seed -> 200, 28 interest chips",
+    "GET /api/interests/news/seed -> 200, list of news topics",
+    "GET /api/interests/me?device_id=qa-user-1 -> 200 (correct param is device_id, NOT user_id as review request stated)",
+    "POST /api/interests/me -> 200, interests persisted with updated_at",
+    "GET /api/insights/hot -> 200 (served 3 cards from cache, valid schema, contentful)",
+    "Frontend Landing page loads at REACT_APP_BACKEND_URL, title 'Insight Swipe · Discover what you never knew', 3 Hot Now cards render with swipe UI, 15 card-related data-testid elements present"
+  ],
+  "failed": [
+    {
+      "area": "LLM credential / Emergent key budget",
+      "issue": "EMERGENT_LLM_KEY (sk-emergent-34e455c8c649bFa08B) has exhausted budget. LiteLLM returns 'Budget has been exceeded! Current cost: 0.014245, Max budget: 0.001' for every call to gpt-5.4. This breaks all LLM-backed endpoints.",
+      "evidence": "backend.err.log shows repeated openai.BadRequestError budget_exceeded from litellm; /api/interests/expand -> 502 with detail LLM error, /api/insights/directions -> 500 'Could not generate directions', /api/insights/generate -> 500 'Research pipeline failed'",
+      "priority": "HIGH"
+    },
+    {
+      "area": "Hot Now feed card count",
+      "issue": "GET /api/insights/hot returns only 3 cards (Politics, Box Office, Culture) instead of the >=8 / 12 expected. Cause is the same budget-exceeded error truncating _generate_one_hot_card for 9 of 12 blueprints; the 3 successful ones got cached for 20 min.",
+      "evidence": "curl /api/insights/hot -> cards=[3]; blueprints defined = 12 (HOT_BLUEPRINTS in server.py:2272). Cache TTL 20 min (server.py:2410) means fresh regeneration blocked until cache expiry OR restart.",
+      "priority": "HIGH"
+    },
+    {
+      "area": "Downstream user flows (Directions, Feed generation, expand)",
+      "issue": "Because Directions/Feed/Expand all depend on gpt-5.4, the 'Go deeper', 'Pick a spark', and 'Type a topic' flows on the frontend will surface errors to end users until LLM key is refreshed.",
+      "evidence": "POST /api/interests/expand {interest:'AI'} -> 502; POST /api/insights/directions -> 500; POST /api/insights/generate -> 500",
+      "priority": "HIGH"
+    },
+    {
+      "area": "Spec/implementation mismatch on user identifier",
+      "issue": "Review request says user_id=qa-user-1 for /api/interests/me but the endpoint requires device_id (returns 422 on user_id). Not a bug in code, but frontend/backend contract should be confirmed.",
+      "evidence": "GET /api/interests/me?user_id=qa-user-1 -> 422 'device_id field required'; GET /api/interests/me?device_id=qa-user-1 -> 200",
+      "priority": "LOW"
+    }
+  ],
+  "action_items": [
+    "Rotate / top-up EMERGENT_LLM_KEY in /app/backend/.env — current key has a $0.001 hard budget that is already spent. Without this, no LLM-backed feature works.",
+    "After key refresh, restart backend (or wait 20 min) to clear _HOT_CACHE so fresh /api/insights/hot generates all 12 cards.",
+    "Retest downstream flows: /api/insights/generate, /api/insights/directions, /api/interests/expand, /api/insights/hot/stream (SSE), /api/insights/chat, /api/insights/tts.",
+    "Confirm whether /api/interests/me should also accept user_id alias (frontend passes device_id per api.js; the review request wording was inaccurate)."
+  ],
+  "success_rate": {"backend": "45%", "frontend": "60%"},
+  "retest_needed": true,
+  "full_testing_deferred": true,
+  "notes": "SSE stream /api/insights/hot/stream and TTS were skipped because they share the same LLM key and will fail identically until the budget is restored. External failure — not a code bug."
+}

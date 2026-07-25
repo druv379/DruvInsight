@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="3" time="3.759" timestamp="2026-07-25T05:10:34.078288+00:00" hostname="agent-env-c10c9165-2964-4f98-bdfe-5f65415bda8a"><testcase classname="tests.test_iteration_swipe_and_back" name="test_root_service_ok" time="0.228" /><testcase classname="tests.test_iteration_swipe_and_back" name="test_interests_seed_returns_list" time="0.159"><failure message="AssertionError: {&quot;detail&quot;:&quot;Method Not Allowed&quot;}&#10;assert 405 == 200&#10; +  where 405 = &lt;Response [405]&gt;.status_code">backend/tests/test_iteration_swipe_and_back.py:23: in test_interests_seed_returns_list
+    assert r.status_code == 200, r.text
+E   AssertionError: {"detail":"Method Not Allowed"}
+E   assert 405 == 200
+E    +  where 405 = &lt;Response [405]&gt;.status_code</failure></testcase><testcase classname="tests.test_iteration_swipe_and_back" name="test_directions_ai_startups_returns_four" time="3.063" /></testsuite></testsuites>

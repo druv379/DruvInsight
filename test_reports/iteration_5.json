@@ -1,0 +1,38 @@
+{
+  "summary": "Multi-rail persona pipeline verified end-to-end. Backend: 4/4 pytest passed in ~134s against public URL. (1) Multi-rail with 3 unrelated interests + is_news=true produced 3 rails_planned meta.rails with vivid, distinct personas, final done payload has data.rails and exactly 12 insights, with persona-lane domains referenced (>=3 gossip/politics/tech source URLs). (2) Multi-rail with clustered interests (AI + Startups + New Tech Launches) produced 1-2 rails and 12 insights. (3) Single interest (Celebrity Gossip) produced exactly 1 rail with 'Gossip'/'Celebrity'/'Pop culture' persona and 12 insights. (4) Topic-only (no interests) 'why did the Roman Empire fall' correctly used SINGLE-RAIL path — no rails_planned event emitted and no data.rails in final payload; 12 insights returned. Frontend: Landing → 3 interests (Celebrity Gossip + Governance + Technology) → START SWIPING → /directions with 4 direction cards → click card → /loading showed persona lens detail text ('Tech News / Builder Rail', 'Governance / Policy Watcher Rail') from meta.rail per-rail progress events → /feed rendered insight cards with headline 'Gossip got industrialized in 1956'. Single-swipe advance and [data-testid=back-home] → /directions still work.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Feed progress counter", "issue": "Feed rendered '01 / 10' instead of '01 / 12' for the multi-rail run (Celebrity Gossip + Governance + Technology, no news mode). Backend tests always returned exactly 12 insights per stream, so this appears to be a client-side interleave/dedupe (or possibly per-rail undersupply after LLM schema-drops) that occasionally trims below 12. Reproduce by running the exact 3-interest picks above.", "testID": "feed-progress", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "behavior tracking", "issue": "Console showed 'Failed to load resource: 500' during feed view — likely /api/insights/behavior POST returned 500. Not blocking core flow but should be checked in backend logs.", "affected_testIDs": []}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_multirail_iteration5.py",
+    "/app/test_reports/pytest/multirail_iter5.xml"
+  ],
+  "action_items": [
+    "Investigate why Feed occasionally shows /10 (or any <12) after multi-rail generation. Verify: (a) that the interleave loop in server.py _stream_generate always accumulates 12 before yielding 'done' when rails succeed, (b) that Feed.jsx does not dedupe by headline in a way that drops legitimate cards, and (c) whether per-rail LLM insight synthesis is dropping items due to schema validation. Backend integration tests explicitly assert 12, but the UI run above produced 10 — likely a timing/synthesis edge case worth reproducing.",
+    "Check backend logs for the 500 on /api/insights/behavior (or whichever endpoint returned 500 during feed) and fix if it's a persistent server error."
+  ],
+  "critical_code_review_comments": [
+    "server.py lines 900-932: multi-rail interleave uses per_rail overflow of 'keep + 2' but only breaks the outer while loop when 'not made_progress'. If a rail returns fewer than its per_rail quota, the total may fall short of 12. Consider padding by pulling extra items from rails that still have overflow, or by requesting count+2 per rail (already done via target_counts) AND continuing to draw from any non-empty rail even after each has provided its quota.",
+    "Loading.jsx handles both meta.rails (array from rails_planned) and meta.rail (single, from per-rail deep_research progress). Working as designed. Note: with polling at 1.5s cadence, the rails_planned event may be immediately overwritten by the next per-rail progress; consider persisting the rails-array detail sticky for a couple seconds so users always see the lens list."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_multirail_iteration5.py (new)"
+  ],
+  "success_rate": {"backend": "100% (4/4)", "frontend": "~90% (multi-rail flow works, back button works, but observed 10/12 cards once)"},
+  "seed_data_creation": "None. Test-generated Mongo sessions were left in place; they carry no PII and are keyed by session_id.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend multi-rail pipeline validated: rails_planned event, distinct personas, 12 insights, single-rail fallback, single-interest→1-rail, and persona-lane domain routing all pass on the public URL. When re-testing frontend, use interests picks: chip-celebrity-gossip + chip-governance + chip-technology, then onboarding-continue-btn → direction-card-0 → observe /loading detail text (meta.rail per-rail labels) and confirm /feed progress reads '01/12'. If it shows fewer than 12, that is the open issue. News-mode UI: 'onboarding-toggle-news' switches interest chips to news-specific pills; the chip-* testIDs listed above only exist in default (non-news) mode.",
+  "rca_of_issue": "Not applicable — no blocking bug isolated. Only a suspected undercount (10/12) that could stem from server.py multi-rail interleave when a rail returns fewer than its quota, or from client-side dedupe. Backend integration tests always produced 12."
+}
